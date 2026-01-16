@@ -5,6 +5,7 @@ const baseConfig = {
     index: "src/index.ts",
     "evm/index": "src/evm/index.ts",
     "svm/index": "src/svm/index.ts",
+    "hyperliquid/index": "src/hyperliquid/index.ts",
   },
   dts: {
     resolve: true,

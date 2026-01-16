@@ -37,6 +37,7 @@
     "@typescript-eslint/parser": "^8.29.1",
     "@x402/evm": "workspace:*",
     "@x402/svm": "workspace:*",
+    "@x402/hyperliquid": "workspace:*",
     "buffer": "^6.0.3",
     "esbuild": "^0.25.4",
     "eslint": "^9.24.0",
@@ -105,6 +106,16 @@
       "require": {
         "types": "./dist/cjs/svm/index.d.cts",
         "default": "./dist/cjs/svm/index.cjs"
+      }
+    },
+    "./hyperliquid": {
+      "import": {
+        "types": "./dist/esm/hyperliquid/index.d.ts",
+        "default": "./dist/esm/hyperliquid/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/hyperliquid/index.d.cts",
+        "default": "./dist/cjs/hyperliquid/index.cjs"
       }
     }
   },
