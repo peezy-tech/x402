@@ -3,6 +3,7 @@ import { createPaywall, PaywallBuilder } from "./builder";
 import type { PaymentRequired } from "./types";
 import { evmPaywall } from "./evm";
 import { svmPaywall } from "./svm";
+import { hyperliquidPaywall } from "./hyperliquid";
 
 const mockPaymentRequired: PaymentRequired = {
   x402Version: 2,
@@ -219,6 +220,7 @@ describe("PaywallBuilder", () => {
       const paywall = createPaywall()
         .withNetwork(evmPaywall)
         .withNetwork(svmPaywall)
+        .withNetwork(hyperliquidPaywall)
         .withConfig({ appName: "Multi-chain App" })
         .build();
 
