@@ -629,6 +629,9 @@ importers:
       '@x402/evm':
         specifier: workspace:~
         version: link:../../mechanisms/evm
+      '@x402/hyperliquid':
+        specifier: workspace:~
+        version: link:../../mechanisms/hyperliquid
       '@x402/svm':
         specifier: workspace:~
         version: link:../../mechanisms/svm
