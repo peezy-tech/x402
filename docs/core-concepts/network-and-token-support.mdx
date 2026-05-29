@@ -12,10 +12,11 @@ x402 uses [CAIP-2](https://chainagnostic.org/CAIPs/caip-2) standard network iden
 - **Algorand**: `algorand:<genesisHash>` (base64-encoded genesis hash)
 - **Stellar**: `stellar:<network>` (`pubnet` or `testnet`)
 - **Aptos**: `aptos:<chainId>` (e.g., `aptos:1` for mainnet)
+- **Hyperliquid**: `hyperliquid:<network>` (`mainnet` or `testnet`)
 
 ## Token Support
 
-x402 supports tokens on EVM, Solana, Stellar, and Aptos networks:
+x402 supports tokens on EVM, Solana, Stellar, Aptos, and Hyperliquid networks:
 
 | Ecosystem | Supported Tokens | Transfer Method |
 |-----------|------------------|-----------------|
@@ -23,6 +24,7 @@ x402 supports tokens on EVM, Solana, Stellar, and Aptos networks:
 | **Solana** | Any SPL or Token-2022 token | SPL Transfer |
 | **Stellar** | Any Soroban token implementing SEP-41 | `transfer(from, to, amount)` |
 | **Aptos** | Any fungible asset | `primary_fungible_store::transfer` |
+| **Hyperliquid** | Hyperliquid spot assets | Core L1 `spotSend` |
 
 Facilitators support **networks**, not specific tokens — any compatible token works on any facilitator that supports that network.
 
@@ -118,6 +120,13 @@ When you use `"$0.01"` syntax, x402 needs to know which stablecoin to use. The f
 |-------|--------|----------------------|----------|
 | Aptos Mainnet | `aptos:1` | `0xbae207659db88bea0cbead6da0ed00aac12edcdda169e591cd41c94180b46f3b` (USDC) | 6 |
 | Aptos Testnet | `aptos:2` | `0x69091fbab5f7d635ee7ac5098cf0c1efbe31d68fec0f2cd565e8d168daf52832` (USDC) | 6 |
+
+### Hyperliquid
+
+| Chain | CAIP-2 | Token Identifier | Decimals |
+|-------|--------|------------------|----------|
+| Hyperliquid Mainnet | `hyperliquid:mainnet` | `USDC:0xeb62eee3685fc4c43992febcd9e75443` | 6 |
+| Hyperliquid Testnet | `hyperliquid:testnet` | `USDC:0xeb62eee3685fc4c43992febcd9e75443` | 6 |
 
 ## Adding Support for New Networks
 

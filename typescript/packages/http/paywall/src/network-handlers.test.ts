@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { evmPaywall } from "./evm";
 import { svmPaywall } from "./svm";
+import { hyperliquidPaywall } from "./hyperliquid";
 import type { PaymentRequired, PaymentRequirements } from "./types";
 
 const evmRequirement: PaymentRequirements = {
@@ -19,6 +20,16 @@ const svmRequirement: PaymentRequirements = {
   amount: "100000",
   payTo: "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHEBg4",
   maxTimeoutSeconds: 60,
+};
+
+const hyperliquidRequirement: PaymentRequirements = {
+  scheme: "exact",
+  network: "hyperliquid:testnet",
+  asset: "USDC:0xeb62eee3685fc4c43992febcd9e75443",
+  amount: "100000",
+  payTo: "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0",
+  maxTimeoutSeconds: 60,
+  extra: { decimals: 6 },
 };
 
 const mockPaymentRequired: PaymentRequired = {
@@ -87,6 +98,53 @@ describe("Network Handlers", () => {
 
       expect(html).toContain("<!DOCTYPE html>");
       expect(html).toMatch(/Solana Test|SVM Paywall/);
+    });
+  });
+
+  describe("hyperliquidPaywall", () => {
+    it("supports Hyperliquid networks", () => {
+      expect(
+        hyperliquidPaywall.supports({
+          ...hyperliquidRequirement,
+          network: "hyperliquid:mainnet",
+        }),
+      ).toBe(true);
+      expect(
+        hyperliquidPaywall.supports({
+          ...hyperliquidRequirement,
+          network: "hyperliquid:testnet",
+        }),
+      ).toBe(true);
+    });
+
+    it("rejects non-Hyperliquid networks", () => {
+      expect(
+        hyperliquidPaywall.supports({ ...hyperliquidRequirement, network: "eip155:8453" }),
+      ).toBe(false);
+      expect(
+        hyperliquidPaywall.supports({
+          ...hyperliquidRequirement,
+          network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        }),
+      ).toBe(false);
+      expect(hyperliquidPaywall.supports({ ...hyperliquidRequirement, network: "unknown" })).toBe(
+        false,
+      );
+    });
+
+    it("generates HTML for Hyperliquid networks", () => {
+      const html = hyperliquidPaywall.generateHtml(
+        hyperliquidRequirement,
+        { ...mockPaymentRequired, accepts: [hyperliquidRequirement] },
+        {
+          appName: "Hyperliquid Test",
+          testnet: true,
+        },
+      );
+
+      expect(html).toContain("<!DOCTYPE html>");
+      expect(html).toContain("Hyperliquid Test");
+      expect(html).toContain("Hyperliquid Testnet");
     });
   });
 });
