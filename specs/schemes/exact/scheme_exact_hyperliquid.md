@@ -23,7 +23,8 @@ Hyperliquid support uses CAIP-2-style identifiers with the `hyperliquid` namespa
 6. The resource server forwards the payload and requirements to the facilitator `/verify` endpoint.
 7. The facilitator validates the payload shape, network, recipient, asset, amount, and timeout.
 8. The resource server forwards a verified payload to `/settle`.
-9. The facilitator submits the signed action to the Hyperliquid exchange endpoint and returns the resulting transaction hash.
+9. The facilitator submits the signed action to the Hyperliquid exchange endpoint.
+10. Because `spotSend` returns Hyperliquid's generic success response, the facilitator looks up the payer's non-funding ledger updates and returns the matching `spotTransfer` transaction hash.
 
 ## `PaymentRequirements` for `exact`
 
@@ -105,4 +106,4 @@ The `SettlementResponse` for a settled Hyperliquid payment is:
 
 ## Duplicate Settlement Mitigation
 
-Facilitators SHOULD treat the signed action nonce and payer address as a short-lived idempotency key while settlement is in progress. This avoids returning multiple successful settlement responses for one signed action if the same payload is submitted concurrently.
+Facilitators SHOULD treat the signed action nonce and payer address as a short-lived idempotency key while settlement is in progress and briefly after success. This avoids submitting the same signed action more than once when the same payload is received concurrently or retried immediately after settlement.
