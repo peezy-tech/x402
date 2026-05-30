@@ -6,6 +6,7 @@ import {
   VerifyResponse,
 } from "@x402/core/types";
 import type { InfoClient } from "@nktkas/hyperliquid";
+import type { UserNonFundingLedgerUpdatesResponse } from "@nktkas/hyperliquid/api/info";
 import { ExactHyperliquidPayload, ExactHyperliquidPayloadSchema } from "../../types";
 import {
   HYPERLIQUID_WILDCARD_CAIP2,
@@ -16,9 +17,32 @@ import {
   fetchHyperliquidTokenInfo,
 } from "../../utils";
 
+const SETTLEMENT_CACHE_TTL_MS = 5 * 60 * 1000;
+const MATCH_LOOKBACK_MS = 5 * 1000;
+const MATCH_LOOKAHEAD_MS = 30 * 1000;
+const MATCH_ATTEMPTS = 5;
+const MATCH_RETRY_DELAY_MS = 500;
+
+type HyperliquidExchangeResponse = {
+  status: string;
+  response?: {
+    txHash?: string;
+    type?: string;
+  };
+  hash?: string;
+};
+
+type LedgerUpdate = UserNonFundingLedgerUpdatesResponse[number];
+
 export class ExactHyperliquidScheme implements SchemeNetworkFacilitator {
   readonly scheme = "exact";
   readonly caipFamily = HYPERLIQUID_WILDCARD_CAIP2;
+
+  private readonly pendingSettlements = new Map<string, Promise<SettleResponse>>();
+  private readonly settledCache = new Map<
+    string,
+    { expiresAt: number; response: SettleResponse }
+  >();
 
   getExtra(_: string): Record<string, unknown> | undefined {
     return undefined;
@@ -88,8 +112,8 @@ export class ExactHyperliquidScheme implements SchemeNetworkFacilitator {
     payload: PaymentPayload,
     requirements: PaymentRequirements,
   ): Promise<SettleResponse> {
-    const exactPayload = payload.payload as ExactHyperliquidPayload;
-    const payer = exactPayload.user;
+    const parsed = ExactHyperliquidPayloadSchema.safeParse(payload.payload);
+    const payer = parsed.success ? parsed.data.user : undefined;
 
     const verification = await this.verify(payload, requirements);
     if (!verification.isValid) {
@@ -101,7 +125,44 @@ export class ExactHyperliquidScheme implements SchemeNetworkFacilitator {
         payer,
       };
     }
+    if (!parsed.success) {
+      return {
+        success: false,
+        errorReason: "invalid_exact_hl_payload",
+        transaction: "",
+        network: requirements.network,
+        payer,
+      };
+    }
 
+    const exactPayload = parsed.data;
+    const idempotencyKey = this.settlementKey(requirements.network, exactPayload);
+    const cached = this.getCachedSettlement(idempotencyKey);
+    if (cached) return cached;
+
+    const pending = this.pendingSettlements.get(idempotencyKey);
+    if (pending) return pending;
+
+    const settlement = this.settleVerified(exactPayload, requirements, exactPayload.user)
+      .then(response => {
+        if (response.success) {
+          this.cacheSettlement(idempotencyKey, response);
+        }
+        return response;
+      })
+      .finally(() => {
+        this.pendingSettlements.delete(idempotencyKey);
+      });
+
+    this.pendingSettlements.set(idempotencyKey, settlement);
+    return settlement;
+  }
+
+  private async settleVerified(
+    exactPayload: ExactHyperliquidPayload,
+    requirements: PaymentRequirements,
+    payer: string,
+  ): Promise<SettleResponse> {
     const endpoint = getExchangeBaseUrl(requirements.network as any);
     const infoClient = createInfoClient(requirements.network as any);
 
@@ -154,7 +215,10 @@ export class ExactHyperliquidScheme implements SchemeNetworkFacilitator {
     }
   }
 
-  private async submitToExchange(endpoint: string, payload: ExactHyperliquidPayload) {
+  private async submitToExchange(
+    endpoint: string,
+    payload: ExactHyperliquidPayload,
+  ): Promise<HyperliquidExchangeResponse> {
     const response = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -165,7 +229,7 @@ export class ExactHyperliquidScheme implements SchemeNetworkFacilitator {
       }),
     });
     if (!response.ok) throw new Error("hyperliquid_exchange_failed");
-    const body = await response.json() as { status: string; response?: { txHash?: string }; hash?: string };
+    const body = (await response.json()) as HyperliquidExchangeResponse;
     if (body?.status !== "ok") throw new Error("hyperliquid_exchange_failed");
     return body;
   }
@@ -173,8 +237,8 @@ export class ExactHyperliquidScheme implements SchemeNetworkFacilitator {
   private async confirmTransaction(client: InfoClient, hash: string): Promise<boolean> {
     for (let i = 0; i < 3; i++) {
       try {
-        await fetchTransactionDetails(client, hash as `0x${string}`);
-        return true;
+        const tx = await fetchTransactionDetails(client, hash as `0x${string}`);
+        return tx.error == null;
       } catch {}
       await new Promise(r => setTimeout(r, 250));
     }
@@ -182,12 +246,138 @@ export class ExactHyperliquidScheme implements SchemeNetworkFacilitator {
   }
 
   private async findMatchingTransaction(
-    _client: InfoClient,
-    _payer: string,
-    _payload: ExactHyperliquidPayload,
-    _requirements: PaymentRequirements,
+    client: InfoClient,
+    payer: string,
+    payload: ExactHyperliquidPayload,
+    requirements: PaymentRequirements,
   ): Promise<string | undefined> {
+    const action = payload.action as Record<string, unknown>;
+    const destination = typeof action.destination === "string" ? action.destination : undefined;
+    const token = typeof action.token === "string" ? action.token : undefined;
+    const amount = typeof action.amount === "string" ? action.amount : undefined;
+    if (!destination || !token || !amount) return undefined;
+
+    const decimals = await this.resolveDecimals(requirements);
+    const startTime = Math.max(0, payload.nonce - MATCH_LOOKBACK_MS);
+
+    for (let attempt = 0; attempt < MATCH_ATTEMPTS; attempt++) {
+      try {
+        const updates = await client.userNonFundingLedgerUpdates({
+          user: payer as `0x${string}`,
+          startTime,
+          endTime: Date.now() + MATCH_LOOKAHEAD_MS,
+        });
+        const match = updates.find(update =>
+          this.ledgerUpdateMatchesPayment(update, {
+            payer,
+            destination,
+            token,
+            amount,
+            requirements,
+            decimals,
+          }),
+        );
+        if (match) return match.hash;
+      } catch {}
+
+      if (attempt < MATCH_ATTEMPTS - 1) {
+        await new Promise(r => setTimeout(r, MATCH_RETRY_DELAY_MS));
+      }
+    }
+
     return undefined;
+  }
+
+  private settlementKey(network: string, payload: ExactHyperliquidPayload): string {
+    const action = payload.action as Record<string, unknown>;
+    const destination =
+      typeof action.destination === "string" ? action.destination.toLowerCase() : "";
+    const token = typeof action.token === "string" ? action.token.toLowerCase() : "";
+    const amount = typeof action.amount === "string" ? action.amount : "";
+    return [
+      network,
+      payload.user.toLowerCase(),
+      String(payload.nonce),
+      destination,
+      token,
+      amount,
+    ].join(":");
+  }
+
+  private getCachedSettlement(key: string): SettleResponse | undefined {
+    const cached = this.settledCache.get(key);
+    if (!cached) return undefined;
+    if (cached.expiresAt <= Date.now()) {
+      this.settledCache.delete(key);
+      return undefined;
+    }
+    return { ...cached.response };
+  }
+
+  private cacheSettlement(key: string, response: SettleResponse): void {
+    this.settledCache.set(key, {
+      expiresAt: Date.now() + SETTLEMENT_CACHE_TTL_MS,
+      response: { ...response },
+    });
+  }
+
+  private ledgerUpdateMatchesPayment(
+    update: LedgerUpdate,
+    expected: {
+      payer: string;
+      destination: string;
+      token: string;
+      amount: string;
+      requirements: PaymentRequirements;
+      decimals?: number;
+    },
+  ): boolean {
+    const delta = update.delta;
+    if (delta.type !== "spotTransfer") return false;
+    if (delta.user.toLowerCase() !== expected.payer.toLowerCase()) return false;
+    if (delta.destination.toLowerCase() !== expected.destination.toLowerCase()) return false;
+    if (!this.ledgerTokenMatches(delta.token, expected.token, expected.requirements.asset))
+      return false;
+    return this.decimalAmountsEqual(delta.amount, expected.amount, expected.decimals);
+  }
+
+  private ledgerTokenMatches(
+    ledgerToken: string,
+    payloadToken: string,
+    requiredAsset: string,
+  ): boolean {
+    if (this.tokenMatchesRequirements(ledgerToken, payloadToken)) return true;
+    if (this.tokenMatchesRequirements(ledgerToken, requiredAsset)) return true;
+    const ledgerSymbol = this.extractTokenSymbol(ledgerToken);
+    return Boolean(
+      ledgerSymbol &&
+        (ledgerSymbol === this.extractTokenSymbol(payloadToken) ||
+          ledgerSymbol === this.extractTokenSymbol(requiredAsset)),
+    );
+  }
+
+  private extractTokenSymbol(asset: string): string | undefined {
+    const symbol = asset.split(":")[0]?.trim();
+    return symbol ? symbol.toLowerCase() : undefined;
+  }
+
+  private decimalAmountsEqual(left: string, right: string, decimals?: number): boolean {
+    if (decimals != null && decimals >= 0) {
+      try {
+        return this.decimalToAtomic(left, decimals) === this.decimalToAtomic(right, decimals);
+      } catch {
+        return false;
+      }
+    }
+    return this.normalizeDecimal(left) === this.normalizeDecimal(right);
+  }
+
+  private normalizeDecimal(value: string): string {
+    return value
+      .trim()
+      .replace(/^0+(?=\d)/, "")
+      .replace(/(\.\d*?)0+$/, "$1")
+      .replace(/\.$/, "");
   }
 
   private async resolveDecimals(req: PaymentRequirements): Promise<number | undefined> {
@@ -197,7 +387,9 @@ export class ExactHyperliquidScheme implements SchemeNetworkFacilitator {
     try {
       const info = await fetchHyperliquidTokenInfo(req.network, tokenId);
       return info.decimals;
-    } catch { return undefined; }
+    } catch {
+      return undefined;
+    }
   }
 
   private extractTokenId(asset: string): string | undefined {
@@ -213,14 +405,20 @@ export class ExactHyperliquidScheme implements SchemeNetworkFacilitator {
     return Boolean(payloadTokenId && requiredTokenId && payloadTokenId === requiredTokenId);
   }
 
-  private validateAmount(payloadAmount: string, requiredAmount: string, decimals?: number): boolean {
+  private validateAmount(
+    payloadAmount: string,
+    requiredAmount: string,
+    decimals?: number,
+  ): boolean {
     if (decimals == null || decimals < 0) {
       return Number(payloadAmount) >= Number(requiredAmount);
     }
     try {
       const payloadAtomic = this.decimalToAtomic(payloadAmount, decimals);
       return payloadAtomic >= BigInt(requiredAmount);
-    } catch { return false; }
+    } catch {
+      return false;
+    }
   }
 
   private decimalToAtomic(value: string, decimals: number): bigint {
