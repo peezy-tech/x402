@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { injected, coinbaseWallet } from "wagmi/connectors";
 import * as allChains from "viem/chains";
 import type { Chain } from "viem";
-import { isEvmNetwork } from "./paywallUtils";
+import { isEvmNetwork, isHyperliquidNetwork } from "./paywallUtils";
 
 type ProvidersProps = {
   children: ReactNode;
@@ -37,6 +37,8 @@ export function Providers({ children }: ProvidersProps) {
       if (chain) {
         targetChain = chain;
       }
+    } else if (isHyperliquidNetwork(network)) {
+      targetChain = allChains.arbitrum;
     }
   }
 

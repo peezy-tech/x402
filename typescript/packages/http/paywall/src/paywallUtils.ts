@@ -107,6 +107,16 @@ export function isAvmNetwork(network: string): boolean {
 }
 
 /**
+ * Determines if the provided network is a Hyperliquid network.
+ *
+ * @param network - The network to check.
+ * @returns True if the network is Hyperliquid based.
+ */
+export function isHyperliquidNetwork(network: string): boolean {
+  return network.startsWith("hyperliquid:");
+}
+
+/**
  * Provides a human-readable display name for a network.
  * Uses viem/chains for EVM chain metadata (based on ethereum-lists/chains).
  * See: https://github.com/ethereum-lists/chains
@@ -138,6 +148,11 @@ export function getNetworkDisplayName(network: string): string {
     return ref === ALGORAND_NETWORK_REFS.TESTNET ? "Algorand Testnet" : "Algorand Mainnet";
   }
 
+  if (network.startsWith("hyperliquid:")) {
+    const ref = network.split(":")[1];
+    return ref === "testnet" ? "Hyperliquid Testnet" : "Hyperliquid Mainnet";
+  }
+
   return network;
 }
 
@@ -163,6 +178,11 @@ export function isTestnetNetwork(network: string): boolean {
   if (network.startsWith("algorand:")) {
     const ref = network.split(":")[1];
     return ref === ALGORAND_NETWORK_REFS.TESTNET;
+  }
+
+  if (network.startsWith("hyperliquid:")) {
+    const ref = network.split(":")[1];
+    return ref === "testnet";
   }
 
   return false;

@@ -42,6 +42,9 @@ export const hyperliquidPaywall: PaywallNetworkHandler = {
     return getHyperliquidPaywallHtml({
       amount,
       paymentRequired,
+      currentUrl:
+        config.currentUrl ||
+        (typeof paymentRequired.resource?.url === "string" ? paymentRequired.resource.url : ""),
       testnet: config.testnet ?? requirement.network === "hyperliquid:testnet",
       appName: config.appName,
       appLogo: config.appLogo,

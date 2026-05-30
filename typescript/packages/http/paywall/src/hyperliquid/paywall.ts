@@ -1,14 +1,58 @@
 import type { PaymentRequired } from "../types";
+import { getHyperliquidTemplate } from "./template-loader";
 
 interface PaywallHtmlOptions {
   amount: number;
   paymentRequired: PaymentRequired;
+  currentUrl: string;
   testnet: boolean;
   appName?: string;
   appLogo?: string;
 }
 
+function escapeString(str: string): string {
+  return str
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/'/g, "\\'")
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r")
+    .replace(/\t/g, "\\t");
+}
+
 export function getHyperliquidPaywallHtml(options: PaywallHtmlOptions): string {
+  const HYPERLIQUID_PAYWALL_TEMPLATE = getHyperliquidTemplate();
+
+  if (!HYPERLIQUID_PAYWALL_TEMPLATE) {
+    return getFallbackHyperliquidPaywallHtml(options);
+  }
+
+  const { amount, paymentRequired, currentUrl, testnet, appName, appLogo } = options;
+
+  const logOnTestnet = testnet
+    ? "console.log('Hyperliquid payment required initialized:', window.x402);"
+    : "";
+
+  const configScript = `
+  <script>
+    window.x402 = {
+      amount: ${amount},
+      paymentRequired: ${JSON.stringify(paymentRequired)},
+      testnet: ${testnet},
+      currentUrl: "${escapeString(currentUrl)}",
+      config: {
+        chainConfig: {},
+      },
+      appName: "${escapeString(appName || "")}",
+      appLogo: "${escapeString(appLogo || "")}",
+    };
+    ${logOnTestnet}
+  </script>`;
+
+  return HYPERLIQUID_PAYWALL_TEMPLATE.replace("</head>", `${configScript}\n</head>`);
+}
+
+export function getFallbackHyperliquidPaywallHtml(options: PaywallHtmlOptions): string {
   const { amount, paymentRequired, testnet, appName, appLogo } = options;
 
   return `<!DOCTYPE html>
